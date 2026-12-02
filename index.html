@@ -73,9 +73,19 @@ const SYNC_URL='https://api.github.com/repos/laurensschumacher/training-data/con
 let syncT=null,syncBusy=false,syncMsg='';
 const syncTok=()=>localStorage.getItem('syncTok')||'';
 function schedSync(ms=60000){if(!syncTok())return;clearTimeout(syncT);syncT=setTimeout(()=>syncNow(),ms)}
-async function syncNow(manual){const tok=syncTok();if(!tok||syncBusy)return;if(!manual&&localStorage.getItem('syncDirty')!=='1')return;
+const INBOX_URL=SYNC_URL.replace('data.json','inbox.json');
+async function pullInbox(H){const g=await fetch(INBOX_URL+'?t='+Date.now(),{headers:H,cache:'no-store'});if(g.status===404)return 0;if(!g.ok)throw new Error('inbox '+g.status);
+ const j=JSON.parse(decodeURIComponent(escape(atob((await g.json()).content.replace(/\s/g,''))))),done=new Set(S.inboxDone||[]);let n=0;
+ (j.items||[]).forEach(it=>{if(!it||!it.id||done.has(it.id)||!['runs','gym','weights'].includes(it.coll)||!it.item)return;const c=S[it.coll];
+  if(it.op==='del'){S[it.coll]=c.filter(x=>x.id!==it.item.id)}
+  else{const x={...it.item};if(it.coll!=='weights'){x.id=x.id||it.id;x.ts=x.ts||Date.now()}if(it.coll==='runs'&&it.replaceDay)S.runs=S.runs.filter(y=>!(y.date===x.date&&isRun(y)===isRun(x)&&y.id!==x.id));const c2=S[it.coll],k=c2.findIndex(y=>x.id&&y.id===x.id);if(k>=0)c2[k]=x;else if(it.coll==='weights'){const w=c2.findIndex(y=>y.date===x.date);if(w>=0)c2[w]=x;else c2.push(x)}else c2.push(x)}
+  done.add(it.id);n++});
+ if(n){S.inboxDone=[...done];localStorage.setItem(KEY,JSON.stringify(S));localStorage.setItem('syncDirty','1')}return n}
+async function syncNow(manual){const tok=syncTok();if(!tok||syncBusy)return;
  syncBusy=true;clearTimeout(syncT);const H={Authorization:'Bearer '+tok,Accept:'application/vnd.github+json'};
- try{let sha;const g=await fetch(SYNC_URL+'?t='+Date.now(),{headers:H,cache:'no-store'});
+ try{const got=await pullInbox(H);if(got&&typeof render==='function')render();
+  if(localStorage.getItem('syncDirty')!=='1'){syncBusy=false;syncMsg='';if(manual)render();return}
+  let sha;const g=await fetch(SYNC_URL+'?t='+Date.now(),{headers:H,cache:'no-store'});
   if(g.ok)sha=(await g.json()).sha;else if(g.status!==404)throw new Error('read '+g.status);
   const body=JSON.stringify({...S,syncedAt:new Date().toISOString()},null,1);
   const p=await fetch(SYNC_URL,{method:'PUT',headers:H,body:JSON.stringify({message:'Sync '+new Date().toISOString().slice(0,16).replace('T',' '),content:btoa(unescape(encodeURIComponent(body))),...(sha?{sha}:{})})});
@@ -164,8 +174,9 @@ function strengthStatus(){const x=xNow(),est=benchEst(),t10=interp(T10(),x),bp=b
 /* ---------- cardio logic ---------- */
 const runsDesc=()=>[...S.runs].sort((a,b)=>b.date.localeCompare(a.date)||b.ts-a.ts);
 const riegel=(sec,km)=>sec*Math.pow(5/km,1.06);
+const HARD=7,isHard=r=>r.kind==='test'||(+r.rating||0)>=HARD,estRun=r=>isRun(r)&&r.km>=3&&r.sec>0&&isHard(r);
 function runEst(days=42,until=today()){const from=addD(until,-days);let best=null;
- S.runs.forEach(r=>{if(r.date<from||r.date>until||!isRun(r)||!(r.km>=3&&r.sec>0))return;const v=riegel(r.sec,r.km);if(!best||v<best.v)best={v,date:r.date}});return best}
+ S.runs.forEach(r=>{if(r.date<from||r.date>until||!estRun(r))return;const v=riegel(r.sec,r.km);if(!best||v<best.v)best={v,date:r.date}});return best}
 const ivStep=r=>r.step>=0?r.step:r.repM>0?Math.max(0,STEPS.map(x=>x.d<=r.repM).lastIndexOf(true)):-1;
 function holdSec(r){if(r.kind==='interval'){const n=r.reps??(r.step>=0?STEPS[r.step].n:0);if(r.repSec>0)return n*r.repSec;const m=r.repM||(r.step>=0?STEPS[r.step].d:0);return n*m*TP/1000}
  return r.km>0&&r.sec>0&&r.sec/r.km<=TP+1?r.sec:0}
@@ -248,8 +259,8 @@ const rateW=(cur,fn)=>`<label>How hard was it? 1 very easy · 10 max effort</lab
 /* ---------- shared charts ---------- */
 function cBench(){const est=[],work=[];gymDesc().reverse().forEach(g=>{const b=setsOf(g,'bench');if(!b.length)return;est.push([xOf(g.date),Math.max(...b.filter(s=>s.r<=15).map(s=>est10(g,s)),0)]);if(g.type==='A'&&!g.test)work.push([xOf(g.date),topOf(g).w])});
  return chart({series:[{pts:T10(),c:'#4ea1ff',dash:1},{pts:est,c:'#4ea1ff',dots:1},{pts:work,c:'#e8eef4',dots:1}],y0:75,y1:105,ticks:3})+leg([['#4ea1ff','Est. 10RM'],['#e8eef4','Top set'],['#4ea1ff','Dashed: target']])}
-function runPts(){const est=[],tests=[],hold=[];[...S.runs].sort((a,b)=>a.date.localeCompare(b.date)).forEach(r=>{const h=holdSec(r);if(h>0)hold.push([xOf(r.date),h/60]);if(!isRun(r)||!(r.km>=3&&r.sec>0))return;(r.kind==='test'?tests:est).push([xOf(r.date),riegel(r.sec,r.km)])});return{est,tests,hold}}
-function c5k(){const{est,tests}=runPts();return chart({series:[{pts:T5K(),c:'#3ecf8e',dash:1},{pts:est,c:'#3ecf8e',dots:1},{pts:tests,c:'#ffb454',dots:1}],y0:1620,y1:1140,fmt:mmss,ticks:4})+leg([['#3ecf8e','5k estimate from runs of 3 km or more'],['#ffb454','5k tests'],['#8b9aab','Dashed: target']])}
+function runPts(){const est=[],tests=[],hold=[];[...S.runs].sort((a,b)=>a.date.localeCompare(b.date)).forEach(r=>{const h=holdSec(r);if(h>0)hold.push([xOf(r.date),h/60]);if(!estRun(r))return;(r.kind==='test'?tests:est).push([xOf(r.date),riegel(r.sec,r.km)])});return{est,tests,hold}}
+function c5k(){const{est,tests}=runPts();return chart({series:[{pts:T5K(),c:'#3ecf8e',dash:1},{pts:est,c:'#3ecf8e',dots:1},{pts:tests,c:'#ffb454',dots:1}],y0:1620,y1:1140,fmt:mmss,ticks:4})+leg([['#3ecf8e','5k estimate from hard runs of 3 km+ (RPE 7+)'],['#ffb454','5k tests'],['#8b9aab','Dashed: target']])}
 function cHold(){const{hold}=runPts();return chart({series:[{pts:THOLD().map(([x,y])=>[x,y/60]),c:'#ffb454',dash:1},{pts:hold,c:'#ffb454',dots:1}],y0:0,y1:30,fmt:v=>v+' min',ticks:3})+leg([['#ffb454','Total per session at 4:00/km or faster'],['#8b9aab','Dashed: target']])}
 function wTgt(){const sw=+S.settings.startWeight,gw=+S.settings.goalWeight,xe=xEnd();return[[0,sw],[Math.min(xe,(sw-gw)/.4),Math.max(gw,sw-.4*xe)],[xe,Math.max(gw,sw-.4*xe)]]}
 function cWeight(){const ws=wAsc(),sw=+S.settings.startWeight,gw=+S.settings.goalWeight,pts=ws.map(x=>[xOf(x.date),x.kg]),avg=wWeeks().map(x=>[x.w-.5,x.avg]);
@@ -448,7 +459,7 @@ async function shotImport(inp){const files=[...inp.files];inp.value='';if(!files
  catch(e){OCR={err:e.message||String(e)}}render()}
 const splitTxt=sp=>sp.map(x=>mmss(x.p)).join(' · ');
 function pCardio(){if(!F)newRunForm();const inx=intNext(),cs=cardioStatus(),nt=nextTest();
- const est=[],tests=[],hold=[];[...S.runs].sort((a,b)=>a.date.localeCompare(b.date)).forEach(r=>{const h=holdSec(r);if(h>0)hold.push([xOf(r.date),h/60]);if(!isRun(r)||!(r.km>=3&&r.sec>0))return;(r.kind==='test'?tests:est).push([xOf(r.date),riegel(r.sec,r.km)])});
+ const est=[],tests=[],hold=[];[...S.runs].sort((a,b)=>a.date.localeCompare(b.date)).forEach(r=>{const h=holdSec(r);if(h>0)hold.push([xOf(r.date),h/60]);if(!estRun(r))return;(r.kind==='test'?tests:est).push([xOf(r.date),riegel(r.sec,r.km)])});
  const pace=F.km&&parseT(F.time)>0?parseT(F.time)/+String(F.km).replace(',','.'):null;
  return `<h1>Cardio</h1><div class="sub">Goal: 5k under 20:00 by 3 March · ${cs.n14} run${cs.n14===1?'':'s'} in the last 14 days</div>
  <div class="card"><div class="row between"><h2>5k time</h2>${cs.est?pill(cs.on,cs.on?'On track':'Behind target'):''}</div>
@@ -479,7 +490,7 @@ function pCardio(){if(!F)newRunForm();const inx=intNext(),cs=cardioStatus(),nt=n
  <div class="row"><div class="grow"><label>Distance (km)</label><input inputmode="decimal" value="${F.km??''}" oninput="rf('km',this.value)"></div>
  <div class="grow"><label>Time (mm:ss)</label><input inputmode="text" value="${F.time}" placeholder="25:40" oninput="rf('time',this.value)"></div></div>
  ${F.splits?.length?`<label>Splits (min/km)${F.hr?' · avg '+F.hr+' bpm':''}</label><div class="sm">${splitTxt(F.splits)} <button class="x" onclick="F.splits=null;F.hr=null;render()">✕</button></div>`:''}
- ${pace&&F.kind!=='interval'?`<div class="sub sm" style="margin-top:6px">Pace ${mmss(pace)}/km${+F.km>=3?' · 5k equivalent '+mmss(riegel(parseT(F.time),+String(F.km).replace(',','.'))):''}</div>`:''}
+ ${pace&&F.kind!=='interval'?`<div class="sub sm" style="margin-top:6px">Pace ${mmss(pace)}/km${+F.km>=3&&(F.kind==='test'||+F.rating>=HARD)?' · 5k equivalent '+mmss(riegel(parseT(F.time),+String(F.km).replace(',','.'))):''}</div>`:''}
  <label>Knee pain during or after (0-10, optional)</label><input inputmode="numeric" value="${F.knee}" oninput="rf('knee',this.value)">
  ${rateW(F.rating,'rRate')}<label>Note</label><textarea oninput="rf('note',this.value)">${esc(F.note)}</textarea>
  <button class="btn r full" onclick="saveRun()">Save run</button></div>
@@ -528,7 +539,7 @@ function pMore(){const n=S.gym.length+S.runs.length+S.weights.length;
  return `<h1>More</h1>
  <div class="card"><h2>Backup</h2><div class="sub sm">Data lives only on this phone. Export now and then (Save to Files). ${n} entries stored.</div>
  <div class="row" style="margin-top:8px"><button class="btn grow" onclick="exportData()">Export backup</button><label class="btn grow" style="margin:0;text-align:center;color:var(--tx);font-size:15px">Restore<input type="file" accept="application/json,.json" style="display:none" onchange="importData(this)"></label></div></div>
- <div class="card"><h2>Sync to GitHub</h2><div class="sub sm">Copies all data to the private repo laurensschumacher/training-data, about a minute after each change and when you close the app. ${syncTok()?(localStorage.getItem('syncAt')?'Last sync '+new Date(localStorage.getItem('syncAt')).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+'.':'Not synced yet.')+(localStorage.getItem('syncDirty')==='1'?' Changes waiting.':''):'Off: paste a token to turn it on.'}</div>${syncMsg?`<div class="warn sm">${esc(syncMsg)}</div>`:''}
+ <div class="card"><h2>Sync to GitHub</h2><div class="sub sm">Copies all data to the private repo laurensschumacher/training-data, about a minute after each change and when you open or close the app. Entries added by your coach are pulled in at the same moments. ${syncTok()?(localStorage.getItem('syncAt')?'Last sync '+new Date(localStorage.getItem('syncAt')).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+'.':'Not synced yet.')+(localStorage.getItem('syncDirty')==='1'?' Changes waiting.':''):'Off: paste a token to turn it on.'}</div>${syncMsg?`<div class="warn sm">${esc(syncMsg)}</div>`:''}
  <input id="stok" type="password" autocomplete="off" placeholder="GitHub token (github_pat_…)" value="${esc(syncTok())}" style="margin-top:8px">
  <div class="row" style="margin-top:8px"><button class="btn grow" onclick="saveTok()">Save token</button><button class="btn grow" onclick="syncNow(true)" ${syncTok()?'':'disabled'}>Sync now</button></div></div>
  <div class="card"><h2>Apple Watch import</h2><div class="sub sm">Not tested on a phone yet. If a step does not exist on your iOS version, enter runs by hand.</div><ol style="padding-left:20px;font-size:14px">
@@ -553,7 +564,7 @@ function pMore(){const n=S.gym.length+S.runs.length+S.weights.length;
  <li>No triceps isolation unless the lockout stalls.</li><li>Move sessions on the Today screen. Keep at least 2 days between Chest A and B, and a day between the steady run and intervals.</li></ul>
  <h3 class="run">Running · any day, 1 to 4 times a week</h3><ul>
  <li>No fixed run days. Tap Run, Intervals or 5k test on the Cardio tab and add a screenshot or fill it in.</li>
- <li>Two things are tracked: your 5k time (estimated from any run of 3 km or more, plus the tests) and the total time per session at 4:00/km or faster, e.g. 4 × 2:00 = 8:00.</li>
+ <li>Two things are tracked: your 5k time (estimated from hard runs of 3 km or more rated RPE 7 or higher, plus the tests; easy runs are ignored) and the total time per session at 4:00/km or faster, e.g. 4 × 2:00 = 8:00.</li>
  <li>5k targets, a straight line from 24:30 on 10 Nov to 20:00 on 3 Mar: 23:18 on 10 Dec, 22:04 on 10 Jan, 20:50 on 10 Feb.</li>
  <li>Total time at 4:00/km targets, a straight line from 8:00 on 10 Nov to 24:00 on 3 Mar (about 120% of race distance at race pace).</li>
  <li>Intervals on the treadmill at 15.0 km/h, 1% incline, from 4 × 500 m upward. The app suggests the next session from your last one.</li>
