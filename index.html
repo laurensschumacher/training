@@ -78,7 +78,7 @@ async function pullInbox(H){const g=await fetch(INBOX_URL+'?t='+Date.now(),{head
  const j=JSON.parse(decodeURIComponent(escape(atob((await g.json()).content.replace(/\s/g,''))))),done=new Set(S.inboxDone||[]);let n=0;
  (j.items||[]).forEach(it=>{if(!it||!it.id||done.has(it.id)||!['runs','gym','weights'].includes(it.coll)||!it.item)return;const c=S[it.coll];
   if(it.op==='del'){S[it.coll]=c.filter(x=>x.id!==it.item.id)}
-  else{const x={...it.item};if(it.coll!=='weights'){x.id=x.id||it.id;x.ts=x.ts||Date.now()}if(it.coll==='runs'&&it.replaceDay)S.runs=S.runs.filter(y=>!(y.date===x.date&&isRun(y)===isRun(x)&&y.id!==x.id));const c2=S[it.coll],k=c2.findIndex(y=>x.id&&y.id===x.id);if(k>=0)c2[k]=x;else if(it.coll==='weights'){const w=c2.findIndex(y=>y.date===x.date);if(w>=0)c2[w]=x;else c2.push(x)}else c2.push(x)}
+  else{const x={...it.item};if(it.coll!=='weights'){x.id=x.id||it.id;x.ts=x.ts||Date.now()}if(it.coll==='runs'&&it.replaceDay)S.runs=S.runs.filter(y=>!(y.date===x.date&&isRun(y)===isRun(x)&&!!y.bike===!!x.bike&&y.id!==x.id));const c2=S[it.coll],k=c2.findIndex(y=>x.id&&y.id===x.id);if(k>=0)c2[k]=x;else if(it.coll==='weights'){const w=c2.findIndex(y=>y.date===x.date);if(w>=0)c2[w]=x;else c2.push(x)}else c2.push(x)}
   done.add(it.id);n++});
  if(n){S.inboxDone=[...done];localStorage.setItem(KEY,JSON.stringify(S));localStorage.setItem('syncDirty','1')}return n}
 async function syncNow(manual){const tok=syncTok();if(!tok||syncBusy)return;
@@ -178,15 +178,15 @@ const HARD=7,isHard=r=>r.kind==='test'||(+r.rating||0)>=HARD,estRun=r=>isRun(r)&
 function runEst(days=42,until=today()){const from=addD(until,-days);let best=null;
  S.runs.forEach(r=>{if(r.date<from||r.date>until||!estRun(r))return;const v=riegel(r.sec,r.km);if(!best||v<best.v)best={v,date:r.date}});return best}
 const ivStep=r=>r.step>=0?r.step:r.repM>0?Math.max(0,STEPS.map(x=>x.d<=r.repM).lastIndexOf(true)):-1;
-function holdSec(r){if(r.kind==='interval'){const n=r.reps??(r.step>=0?STEPS[r.step].n:0);if(r.repSec>0)return n*r.repSec;const m=r.repM||(r.step>=0?STEPS[r.step].d:0);return n*m*TP/1000}
+function holdSec(r){if(r.bike)return 0;if(r.kind==='interval'){const n=r.reps??(r.step>=0?STEPS[r.step].n:0);if(r.repSec>0)return n*r.repSec;const m=r.repM||(r.step>=0?STEPS[r.step].d:0);return n*m*TP/1000}
  return r.km>0&&r.sec>0&&r.sec/r.km<=TP+1?r.sec:0}
 function holdBest(days=42,until=today()){const from=addD(until,-days);let b=null;S.runs.forEach(r=>{if(r.date<from||r.date>until)return;const v=holdSec(r);if(v>0&&(!b||v>b.v))b={v,date:r.date}});return b}
-function intNext(){const iv=runsDesc().filter(r=>r.kind==='interval'&&ivStep(r)>=0);
+function intNext(){const iv=runsDesc().filter(r=>r.kind==='interval'&&!r.bike&&ivStep(r)>=0);
  if(!iv.length)return{s:0,why:'Start at 4 × 500 m'};const l=iv[0],rt=l.rating||0;let s=ivStep(l),why;
  if(!l.held||rt>=10){s--;why=(!l.held?'Target pace not held':'Rated 10')+': one step back'}
  else if(rt>=8){why=`Rated ${rt}: repeat`}else{s++;why=`Rated ${rt||'?'} and pace held: next step`}
  return{s:Math.max(0,Math.min(STEPS.length-1,s)),why}}
-const runs14=()=>S.runs.filter(r=>r.date>addD(today(),-14)&&r.date<=today()).length;
+const runs14=()=>S.runs.filter(r=>!r.bike&&r.date>addD(today(),-14)&&r.date<=today()).length;
 function weekDone(w){const g=S.gym.filter(x=>weekOf(x.date)===w);return{A:g.some(x=>x.type==='A'),B:g.some(x=>x.type==='B')}}
 function cardioStatus(){const x=xNow(),est=runEst(),t=interp(T5K(),x),h=holdBest(),ht=interp(THOLD(),x);
  return{est,t,on:est?est.v<=t+10:null,h,ht,hOn:h?h.v>=ht-30:null,n14:runs14()}}
@@ -395,15 +395,16 @@ function pStrength(){if(S.active)return pSession();
 
 /* ---------- Cardio ---------- */
 let F=null,IMP=null,OCR=null;
-function newRunForm(){F={kind:'run',date:today(),km:'',time:'',step:intNext().s,rep:'',reps:'',held:true,knee:'',rating:null,note:'',splits:null,hr:null}}
-function rf(k,v){F[k]=v;if(k==='kind'||k==='step'||k==='held')render()}
+function newRunForm(){F={kind:'run',date:today(),km:'',time:'',step:intNext().s,rep:'',reps:'',held:true,bike:false,watts:'',knee:'',rating:null,note:'',splits:null,hr:null}}
+function rf(k,v){F[k]=v;if(k==='kind'||k==='step'||k==='held'||k==='bike')render()}
 function rRate(i){F.rating=i;render()}
 function saveRun(){const km=+String(F.km).replace(',','.'),sec=parseT(F.time);
  if(F.kind!=='interval'&&!(km>0&&sec>0)){alert('Enter distance and time.');return}
  if(!F.rating&&!confirm('No rating yet. Save anyway?'))return;
  const r={id:uid(),ts:Date.now(),kind:F.kind,date:F.date,km:km||null,sec:sec>0?sec:null,rating:F.rating,note:F.note,knee:F.knee===''?null:+F.knee};
  if(F.splits?.length)r.splits=F.splits;if(F.hr)r.hr=F.hr;
- if(F.kind==='interval'){const st=STEPS[+F.step],rp=String(F.rep).trim();r.step=+F.step;r.reps=F.reps===''?st.n:+F.reps;r.held=!!F.held;
+ if(F.kind==='interval'&&F.bike){const rp=parseT(String(F.rep).trim());if(!(rp>0)){alert('Enter the rep length (mm:ss).');return}r.bike=true;r.step=-1;r.reps=+F.reps||1;r.repSec=rp;if(+F.watts>0)r.watts=+F.watts;if(F.hr)r.hr=+F.hr}
+ else if(F.kind==='interval'){const st=STEPS[+F.step],rp=String(F.rep).trim();r.step=+F.step;r.reps=F.reps===''?st.n:+F.reps;r.held=!!F.held;
   if(rp.includes(':')){r.repSec=parseT(rp);r.step=-1}else r.repM=+rp.replace(',','.')>0?+rp.replace(',','.')*(+rp.replace(',','.')<20?1000:1):st.d;if(!rp.includes(':')&&r.repM!==st.d)r.step=-1}
  S.runs.push(r);save();F=null;OCR=null;render();scrollTo(0,0)}
 function delRun(id){if(confirm('Delete this run?')){S.runs=S.runs.filter(r=>r.id!==id);save();render()}}
@@ -482,22 +483,28 @@ function pCardio(){if(!F)newRunForm();const inx=intNext(),cs=cardioStatus(),nt=n
   <textarea id="imptxt" placeholder="2026-11-10;5.02;1561">${esc(IMP.txt)}</textarea><div class="row" style="margin-top:6px"><button class="btn s" onclick="impParse()">Read</button><button class="btn s" onclick="IMP=null;render()">Close</button></div></div>`:''}
  <div class="seg" style="margin-top:8px">${[['run','Run'],['interval','Intervals'],['test','5k test']].map(([k,n])=>`<button class="${F.kind===k?'on':''}" onclick="rf('kind','${k}')">${n}</button>`).join('')}</div>
  <label>Date</label><input type="date" value="${F.date}" onchange="rf('date',this.value)">
- ${F.kind==='interval'?`<label>Session (suggested: ${STEPS[inx.s].t})</label><select onchange="rf('step',this.value)">${STEPS.map((s,i)=>`<option value="${i}" ${+F.step===i?'selected':''}>${s.t}, ${s.rest}</option>`).join('')}</select>
+ ${F.kind==='interval'?`<div class="seg" style="margin-top:8px"><button class="${!F.bike?'on':''}" onclick="rf('bike',false)">Run</button><button class="${F.bike?'on':''}" onclick="rf('bike',true)">Bike</button></div>`:''}
+ ${F.kind==='interval'&&F.bike?`<div class="row"><div class="grow"><label>Reps</label><input inputmode="numeric" value="${F.reps}" placeholder="3" oninput="rf('reps',this.value)"></div>
+  <div class="grow"><label>Rep length (mm:ss)</label><input inputmode="text" value="${esc(F.rep)}" placeholder="8:00" oninput="rf('rep',this.value)"></div></div>
+  <div class="row"><div class="grow"><label>Avg watts in reps</label><input inputmode="numeric" value="${F.watts}" placeholder="260" oninput="rf('watts',this.value)"></div>
+  <div class="grow"><label>Avg HR (optional)</label><input inputmode="numeric" value="${F.hr??''}" oninput="rf('hr',this.value)"></div></div>
+  <div class="sub sm" style="margin-top:6px">Bike sessions are kept out of the 5k estimate, the 4:00/km totals and the run interval steps.</div>`:''}
+ ${F.kind==='interval'&&!F.bike?`<label>Session (suggested: ${STEPS[inx.s].t})</label><select onchange="rf('step',this.value)">${STEPS.map((s,i)=>`<option value="${i}" ${+F.step===i?'selected':''}>${s.t}, ${s.rest}</option>`).join('')}</select>
   <div class="row"><div class="grow"><label>Rep length (m or mm:ss)</label><input inputmode="text" value="${esc(F.rep)}" placeholder="${STEPS[+F.step].d}" oninput="rf('rep',this.value)"></div>
   <div class="grow"><label>Reps at 4:00/km</label><input inputmode="numeric" value="${F.reps}" placeholder="${STEPS[+F.step].n}" oninput="rf('reps',this.value)"></div></div>
   <label>Held 4:00/km on every rep?</label><div class="seg"><button class="${F.held?'on':''}" onclick="rf('held',true)">Yes</button><button class="${!F.held?'on':''}" onclick="rf('held',false)">No</button></div>
   <div class="sub sm" style="margin-top:6px">Leave rep length empty to use the session's. Distance and time are optional here: totals include the walking.</div>`:''}
- <div class="row"><div class="grow"><label>Distance (km)</label><input inputmode="decimal" value="${F.km??''}" oninput="rf('km',this.value)"></div>
- <div class="grow"><label>Time (mm:ss)</label><input inputmode="text" value="${F.time}" placeholder="25:40" oninput="rf('time',this.value)"></div></div>
+ ${F.kind==='interval'&&F.bike?'':`<div class="row"><div class="grow"><label>Distance (km)</label><input inputmode="decimal" value="${F.km??''}" oninput="rf('km',this.value)"></div>
+ <div class="grow"><label>Time (mm:ss)</label><input inputmode="text" value="${F.time}" placeholder="25:40" oninput="rf('time',this.value)"></div></div>`}
  ${F.splits?.length?`<label>Splits (min/km)${F.hr?' · avg '+F.hr+' bpm':''}</label><div class="sm">${splitTxt(F.splits)} <button class="x" onclick="F.splits=null;F.hr=null;render()">✕</button></div>`:''}
  ${pace&&F.kind!=='interval'?`<div class="sub sm" style="margin-top:6px">Pace ${mmss(pace)}/km${+F.km>=3&&(F.kind==='test'||+F.rating>=HARD)?' · 5k equivalent '+mmss(riegel(parseT(F.time),+String(F.km).replace(',','.'))):''}</div>`:''}
  <label>Knee pain during or after (0-10, optional)</label><input inputmode="numeric" value="${F.knee}" oninput="rf('knee',this.value)">
  ${rateW(F.rating,'rRate')}<label>Note</label><textarea oninput="rf('note',this.value)">${esc(F.note)}</textarea>
- <button class="btn r full" onclick="saveRun()">Save run</button></div>
+ <button class="btn r full" onclick="saveRun()">Save ${F.kind==='interval'&&F.bike?'bike session':'run'}</button></div>
  <div class="card"><h2>Test days</h2><table><tr><th>Date</th><th>5k target</th><th>At 4:00/km</th><th>Your 5k</th></tr>
  ${TESTD.map(d=>{const r=S.runs.filter(x=>x.kind==='test'&&Math.abs((day(x.date)-day(d))/864e5)<=3).sort((a,b)=>a.sec-b.sec)[0],t=interp(T5K(),xOf(d));return`<tr class="${d===nt?'cur':''}"><td>${fmtD(d)}</td><td>${mmss(t)}</td><td>${mmss(interp(THOLD(),xOf(d)))}</td><td class="${r?r.sec<=t?'ok':'warn':''}">${r?mmss(riegel(r.sec,r.km)):''}</td></tr>`}).join('')}</table></div>
- <div class="card"><h2>History</h2>${runsDesc().map(r=>`<div class="it"><div class="row between"><b>${fmtD(r.date)} · ${({interval:'Intervals',test:'5k test'})[r.kind]||'Run'}</b><span>${r.rating?'Rated '+r.rating:''}<button class="x" onclick="delRun('${r.id}')">✕</button></span></div>
- <div class="sub sm">${r.kind==='interval'?(r.step>=0?STEPS[r.step].t:(r.reps??'?')+' × '+(r.repSec?mmss(r.repSec):r.repM?r.repM+' m':'?'))+` · ${r.reps??'?'} reps done · pace ${r.held?'held':'<span class="warn">not held</span>'}`:`${r.km} km · ${mmss(r.sec)} · ${mmss(r.sec/r.km)}/km`}${r.hr?` · ${r.hr} bpm`:''}${r.knee!=null?` · knee ${r.knee}/10`:''}</div>${r.splits?.length?`<div class="sub sm">Splits: ${splitTxt(r.splits)}</div>`:''}${r.note?`<div class="sub sm"><i>${esc(r.note)}</i></div>`:''}</div>`).join('')||'<div class="sub">No runs yet.</div>'}</div>`}
+ <div class="card"><h2>History</h2>${runsDesc().map(r=>`<div class="it"><div class="row between"><b>${fmtD(r.date)} · ${r.bike?'Bike intervals':({interval:'Intervals',test:'5k test'})[r.kind]||'Run'}</b><span>${r.rating?'Rated '+r.rating:''}<button class="x" onclick="delRun('${r.id}')">✕</button></span></div>
+ <div class="sub sm">${r.bike?`${r.reps} × ${mmss(r.repSec)}${r.watts?' · '+r.watts+' W':''}`:r.kind==='interval'?(r.step>=0?STEPS[r.step].t:(r.reps??'?')+' × '+(r.repSec?mmss(r.repSec):r.repM?r.repM+' m':'?'))+` · ${r.reps??'?'} reps done · pace ${r.held?'held':'<span class="warn">not held</span>'}`:`${r.km} km · ${mmss(r.sec)} · ${mmss(r.sec/r.km)}/km`}${r.hr?` · ${r.hr} bpm`:''}${r.knee!=null?` · knee ${r.knee}/10`:''}</div>${r.splits?.length?`<div class="sub sm">Splits: ${splitTxt(r.splits)}</div>`:''}${r.note?`<div class="sub sm"><i>${esc(r.note)}</i></div>`:''}</div>`).join('')||'<div class="sub">No runs yet.</div>'}</div>`}
 
 /* ---------- Weight ---------- */
 function saveW(){const d=$('wd').value,v=+$('wk').value.replace(',','.');if(!(v>40)){alert('Enter your weight.');return}
