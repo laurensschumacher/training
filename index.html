@@ -252,8 +252,8 @@ function planItem(k,w){const p=pwOf(w),last=w>=NW(),calf=' Calf rehab at the end
  return({
   legA:last?['Legs A','Light, or skip it: race week.']:['Legs A · moderate','Single-leg: split squats, step-ups, single-leg extensions. Weaker leg first, +1 set for it. Not to failure.'+calf],
   legB:['Legs B · heavy','Single-leg press, Bulgarian split squats, hamstrings, weighted calf raises. Weaker leg first.'+calf],
-  bikeA:last?['Bike','Short: 3 × 4 min at 255–260 W.']:['Bike threshold','3 × 8 min at 255–260 W, 90–100 rpm, 3 min easy between. If legs feel heavy: 240–245 W.'],
-  bikeB:last?['Bike','Skip: race week.']:['Bike threshold',thr?'3 × 8 min at 235–240 W (Sunday is a threshold run now).':'3 × 8 min at 255–260 W, 90–100 rpm, 3 min easy between.'],
+  bikeA:last?['Bike','Short: 3 × 4 min at 275 W.']:['Bike threshold','3 × 8 min at 275 W, 90–100 rpm, 2–3 min easy between. Aim for HR 170–175 at the end of each rep. If legs feel heavy: 260 W.'],
+  bikeB:last?['Bike','Skip: race week.']:['Bike threshold',thr?'3 × 8 min at 245–250 W (Sunday is a threshold run now).':'3 × 8 min at 275 W, 90–100 rpm, 2–3 min easy between. Aim for HR 170–175 at the end of each rep.'],
   A:['Chest A',isTest(w)?'Bench 10RM test, then fly and machine':layTxt('A',w)],
   B:['Chest B',layTxt('B',w)],
   run1:p<=1?['No run','Calf rest week. Calf rehab only.']:last?['5k race','Wed 3 Mar. Warm up 15 min with 3–4 strides. Km 1 ~4:37, then ~4:33/km, speed up over the last 1–1.5 km.']:['Easy run',(p<=2?'20–30 min':p<=5?'30–40 min':'40–50 min')+' in zone 2'+(p>=4?', then 4–6 strides.':'.')+calf],
